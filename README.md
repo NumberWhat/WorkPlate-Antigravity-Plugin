@@ -1,69 +1,82 @@
 # WorkPlate — Antigravity Plugin
 
-**WorkPlate** 是一个面向 **Antigravity** 的文档优先实时协同工作台插件（MCP Server + MCP App UI + Rules + Skills）。
+<p>
+  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-它将传统的线性 AI 对话流转化为**以文件为主界面、以彩色便利贴为并行交互载体**的协同画布：你可以直接编辑本地文档（`.md`、`.docx`/`.doc`、代码文件及图片画布），同时划词贴出多张不同颜色的便利贴与 AI 并行讨论、审阅并接受/撤销同色内联 Diff。
+**WorkPlate** is a document-first, real-time collaborative workspace plugin for **Antigravity** (built with MCP Server + MCP App UI + Rules + Skills).
 
-## 核心特性
+Instead of juggling long, linear AI chat threads, WorkPlate turns your local file into the primary canvas and lets you pin **color-coded parallel AI sticky notes** directly onto text selections, blank spaces, or image regions—complete with color-matched inline diffs, one-click Accept/Revert, freehand annotations, a document minimap, and an integrated EN/中文 interface.
 
-- **文件即主界面**：直接打开并编辑本地 `.md`、`.docx`、`.doc` 与常见代码文件（CodeMirror 6 语法高亮），不污染原文件格式。
-- **彩色便利贴并行协作**：划选任意段落或代码行创建独立颜色的便利贴，支持多条线程并行向 AI 提问或下达修改指令。
-- **三处同色视觉绑定**：原文划词锚点、便利贴卡片、AI 生成的内联修改痕迹（Diff）保持同色对应，一键 Accept / Revert。
-- **折叠、归档与文档小地图**：支持便利贴折叠、归档抽屉、全局 AI 对话、文档缩略导航（Minimap）以及手绘标注层。
-- **零外部 API Key**：完全运行在 Antigravity 插件生态内，元数据与归档保存在 `${PLUGIN_DATA}` 中。
+---
 
-## 目录结构
+## Key Features
+
+- **Document-First Canvas**: Edit local `.md`, `.docx`, `.doc`, code files (CodeMirror 6 syntax highlighting), and images (SVG / PNG / JPG) live without polluting your original file format.
+- **Parallel Color-Coded Sticky Notes**: Select any passage, right-click anywhere, or drag a region on an image to pin an independent sticky note thread and run multiple AI conversations in parallel.
+- **Three-Way Color Binding**: Each thread's inline anchor highlight, sticky-note card, and AI-proposed inline diff share the exact same Material 3 accent color, with one-click **Accept** or **Revert**.
+- **Focus Mode, Minimap & Drawing Layer**: Collapse/archive notes to restore a clean reading view, hover the line-number gutter for a paged/line minimap, draw linked freehand/highlighter/box/arrow annotations, or ask questions across the entire document via the bottom Global AI Chat.
+- **Bilingual UI (EN / 中文)**: Instant in-app language toggle in the top toolbar with automatic locale detection and persistence.
+- **Zero External API Keys**: Runs completely inside Antigravity's native plugin ecosystem; metadata and archives are stored cleanly in `${PLUGIN_DATA}`.
+
+---
+
+## Project Structure
 
 ```text
 WorkPlate/
-├── plugin/                  # Antigravity 插件清单、图标、Rules 与 Skills
+├── plugin/                  # Antigravity plugin manifest, icon, Rules & Skills
 │   ├── plugin.json
 │   ├── mcp_config.json
 │   ├── assets/logo.svg
 │   ├── rules/AGENTS.md
 │   └── skills/workplate/SKILL.md
 ├── src/
-│   ├── server/              # Node.js / TypeScript MCP Server（适配器、并发引擎、持久化）
-│   ├── ui/                  # React + Vite + CodeMirror 6 单文件前端（MCP App）
-│   └── shared/              # 共享类型与配色定义
+│   ├── server/              # Node.js / TypeScript MCP Server (adapters, engine, store)
+│   ├── ui/                  # React + Vite + CodeMirror 6 single-file MCP App UI (with i18n)
+│   └── shared/              # Shared types & Material 3 color palette
 ├── scripts/
-│   └── install-plugin.mjs   # 一键打包安装到本地 Antigravity 插件目录
-└── DESIGN.md                # 详细架构与交互设计文档
+│   └── install-plugin.mjs   # One-command installer to local Antigravity plugins directory
+└── DESIGN.md                # Architecture & interaction design specification (Chinese)
 ```
 
-## 快速开始
+---
 
-### 环境要求
+## Quick Start
+
+### Prerequisites
 
 - Node.js >= 20
 - npm
 - Antigravity
 
-### 安装与构建
+### Build & Install
 
 ```bash
-# 1. 安装依赖
+# 1. Install dependencies
 npm install
 
-# 2. 构建前端单文件 UI 与后端 MCP Server
+# 2. Build the single-file UI and MCP Server bundle
 npm run build
 
-# 3. 安装到本地 Antigravity 插件目录 (~/.gemini/config/plugins/workplate)
+# 3. Install to your local Antigravity plugin directory (~/.gemini/config/plugins/workplate)
 npm run install-plugin
 ```
 
-安装完成后，在 Antigravity 中启用 **WorkPlate** 插件即可使用。
+After installation, enable the **WorkPlate** plugin in Antigravity and start collaborating on any document.
 
-### 开发检查
+### Type Check
 
 ```bash
-# TypeScript 类型检查
 npm run typecheck
 ```
 
-## 文档
+---
 
-更多架构设计、MCP 工具协议与并发锚点防漂移机制，请查看 [DESIGN.md](./DESIGN.md)。
+## Documentation
+
+- Architecture & protocol specification: [DESIGN.md](./DESIGN.md)
+- Chinese README: [README.zh-CN.md](./README.zh-CN.md)
 
 ## License
 

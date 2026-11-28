@@ -19,11 +19,13 @@ import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
 import type { DocFormat, StickyThread } from '../shared/types.js';
 import { PALETTE } from '../shared/palette.js';
+import { MESSAGES, type Locale } from './i18n.js';
 
 interface DecorationInput {
   threads: StickyThread[];
   focusedThreadId: string | null;
   hoveredThreadId: string | null;
+  locale: Locale;
 }
 
 const setThreadsEffect = StateEffect.define<DecorationInput>();
@@ -35,7 +37,8 @@ class AnchorTitleWidget extends WidgetType {
     private readonly accent: string,
     private readonly bg: string,
     private readonly isFocused: boolean,
-    private readonly isDim: boolean
+    private readonly isDim: boolean,
+    private readonly tooltip: string
   ) {
     super();
   }
@@ -46,7 +49,8 @@ class AnchorTitleWidget extends WidgetType {
       this.label === other.label &&
       this.accent === other.accent &&
       this.isFocused === other.isFocused &&
-      this.isDim === other.isDim
+      this.isDim === other.isDim &&
+      this.tooltip === other.tooltip
     );
   }
 
@@ -60,7 +64,7 @@ class AnchorTitleWidget extends WidgetType {
     if (this.isFocused) {
       pill.style.boxShadow = `0 0 0 1.5px ${this.accent}`;
     }
-    pill.title = `点击跳转到右侧便利贴：${this.label}`;
+    pill.title = this.tooltip;
 
     const dot = document.createElement('span');
     dot.style.width = '6px';
@@ -86,13 +90,14 @@ class DeletedTextWidget extends WidgetType {
   constructor(
     private readonly text: string,
     private readonly bg: string,
-    private readonly border: string
+    private readonly border: string,
+    private readonly tooltip: string
   ) {
     super();
   }
 
   eq(other: DeletedTextWidget): boolean {
-    return this.text === other.text && this.bg === other.bg;
+    return this.text === other.text && this.bg === other.bg && this.tooltip === other.tooltip;
   }
 
   toDOM(): HTMLElement {
@@ -102,13 +107,14 @@ class DeletedTextWidget extends WidgetType {
     span.style.borderBottom = `1px dashed ${this.border}`;
     span.textContent =
       this.text.length > 80 ? `${this.text.slice(0, 77)}...` : this.text;
-    span.title = `原内容：${this.text}`;
+    span.title = this.tooltip;
     return span;
   }
 }
 
 function buildDecorations(docLength: number, input: DecorationInput): DecorationSet {
   const activeHover = input.hoveredThreadId ?? input.focusedThreadId;
+  const msgs = MESSAGES[input.locale];
   const items: Array<{ from: number; to: number; order: number; deco: Decoration }> = [];
 
   for (const thread of input.threads) {
@@ -125,7 +131,7 @@ function buildDecorations(docLength: number, input: DecorationInput): Decoration
         thread.title?.trim() ||
         (thread.anchor.exactQuote.trim()
           ? thread.anchor.exactQuote.trim().slice(0, 12)
-          : `批注 L${thread.anchor.startLine}`);
+          : msgs.noteDefaultTitle(thread.anchor.startLine));
 
       // 0. Small inline title tag widget right at anchor start (works for BOTH text selections & blank-space notes!)
       items.push({
@@ -139,7 +145,8 @@ function buildDecorations(docLength: number, input: DecorationInput): Decoration
             palette.accent,
             palette.badgeBg,
             isFocused,
-            isDim
+            isDim,
+            msgs.editorInlineTagTitle(tagLabel)
           ),
           side: -1,
         }),
@@ -174,7 +181,12 @@ function buildDecorations(docLength: number, input: DecorationInput): Decoration
           to: from,
           order: 2,
           deco: Decoration.widget({
-            widget: new DeletedTextWidget(edit.originalText, palette.diffDelBg, palette.accent),
+            widget: new DeletedTextWidget(
+              edit.originalText,
+              palette.diffDelBg,
+              palette.accent,
+              msgs.editorDeletedTitle(edit.originalText)
+            ),
             side: -1,
           }),
         });
@@ -211,7 +223,8 @@ class NoteCountGutterMarker extends GutterMarker {
   constructor(
     private readonly count: number,
     private readonly accent: string,
-    private readonly firstThreadId: string
+    private readonly firstThreadId: string,
+    private readonly tooltip: string
   ) {
     super();
   }
@@ -220,7 +233,8 @@ class NoteCountGutterMarker extends GutterMarker {
     return (
       this.count === other.count &&
       this.accent === other.accent &&
-      this.firstThreadId === other.firstThreadId
+      this.firstThreadId === other.firstThreadId &&
+      this.tooltip === other.tooltip
     );
   }
 
@@ -230,19 +244,19 @@ class NoteCountGutterMarker extends GutterMarker {
     badge.style.backgroundColor = this.accent;
     badge.textContent = String(this.count);
     badge.setAttribute('data-thread-id', this.firstThreadId);
-    badge.title = `此行有 ${this.count} 张便利贴，点击打开`;
+    badge.title = this.tooltip;
     return badge;
   }
 }
 
-const workplateThreadsStateField = StateField.define<StickyThread[]>({
+const workplateThreadsStateField = StateField.define<{ threads: StickyThread[]; locale: Locale }>({
   create() {
-    return [];
+    return { threads: [], locale: 'zh' };
   },
   update(prev, tr) {
     for (const effect of tr.effects) {
       if (effect.is(setThreadsEffect)) {
-        return effect.value.threads;
+        return { threads: effect.value.threads, locale: effect.value.locale };
       }
     }
     return prev;
@@ -252,10 +266,10 @@ const workplateThreadsStateField = StateField.define<StickyThread[]>({
 const noteCountGutter = gutter({
   class: 'wp-note-gutter',
   lineMarker(view, line) {
-    const threads = view.state.field(workplateThreadsStateField, false);
-    if (!threads || threads.length === 0) return null;
+    const stateVal = view.state.field(workplateThreadsStateField, false);
+    if (!stateVal || stateVal.threads.length === 0) return null;
     const lineNo = view.state.doc.lineAt(line.from).number;
-    const matching = threads.filter(
+    const matching = stateVal.threads.filter(
       (t) =>
         t.status !== 'archived' &&
         !t.anchor.orphaned &&
@@ -266,10 +280,11 @@ const noteCountGutter = gutter({
     return new NoteCountGutterMarker(
       matching.length,
       PALETTE[first.color].accent,
-      first.threadId
+      first.threadId,
+      MESSAGES[stateVal.locale].editorGutterTitle(matching.length)
     );
   },
-  initialSpacer: () => new NoteCountGutterMarker(0, 'transparent', ''),
+  initialSpacer: () => new NoteCountGutterMarker(0, 'transparent', '', ''),
 });
 
 const workplateDecorationsField = StateField.define<DecorationSet>({
@@ -332,6 +347,7 @@ interface WorkPlateEditorProps {
   format: DocFormat;
   language?: string;
   readOnly?: boolean;
+  locale: Locale;
   threads: StickyThread[];
   focusedThreadId: string | null;
   hoveredThreadId: string | null;
@@ -350,6 +366,7 @@ export const WorkPlateEditor: React.FC<WorkPlateEditorProps> = ({
   format,
   language,
   readOnly,
+  locale,
   threads,
   focusedThreadId,
   hoveredThreadId,
@@ -473,6 +490,7 @@ export const WorkPlateEditor: React.FC<WorkPlateEditorProps> = ({
         threads,
         focusedThreadId,
         hoveredThreadId,
+        locale,
       }),
     });
 
@@ -510,9 +528,10 @@ export const WorkPlateEditor: React.FC<WorkPlateEditorProps> = ({
         threads,
         focusedThreadId,
         hoveredThreadId,
+        locale,
       }),
     });
-  }, [threads, focusedThreadId, hoveredThreadId]);
+  }, [threads, focusedThreadId, hoveredThreadId, locale]);
 
   useEffect(() => {
     const view = viewRef.current;

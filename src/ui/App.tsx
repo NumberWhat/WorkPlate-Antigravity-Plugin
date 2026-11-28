@@ -15,6 +15,7 @@ import {
   FileText,
   FolderOpen,
   Highlighter,
+  Languages,
   Link2,
   Loader2,
   Map as MapIcon,
@@ -51,6 +52,13 @@ import { DocumentMinimap } from './DocumentMinimap.js';
 import { DrawingLayer } from './DrawingLayer.js';
 import { ImageCanvas, type ImagePinContextMenu } from './ImageCanvas.js';
 import { StickyNoteCard } from './StickyNoteCard.js';
+import {
+  LocaleContext,
+  MESSAGES,
+  detectInitialLocale,
+  persistLocale,
+  type Locale,
+} from './i18n.js';
 
 interface WorkspaceFileItem {
   name: string;
@@ -69,7 +77,12 @@ function toFileUri(filePath: string): string {
   return `file://${encodeURI(normalized)}`;
 }
 
-function buildParallelPrompt(doc: WorkPlateDocumentState, thread: StickyThread, userText: string): string {
+function buildParallelPrompt(
+  doc: WorkPlateDocumentState,
+  thread: StickyThread,
+  userText: string,
+  locale: Locale
+): string {
   const recentHistory = thread.messages
     .slice(-6)
     .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content}`)
@@ -80,6 +93,10 @@ function buildParallelPrompt(doc: WorkPlateDocumentState, thread: StickyThread, 
       thread.anchor.wPct && thread.anchor.hPct
         ? `regionBox: x=${Math.round(thread.anchor.xPct ?? 0)}%, y=${Math.round(thread.anchor.yPct ?? 0)}%, width=${Math.round(thread.anchor.wPct)}%, height=${Math.round(thread.anchor.hPct)}%`
         : `pinPoint: x=${Math.round(thread.anchor.xPct ?? 0)}%, y=${Math.round(thread.anchor.yPct ?? 0)}%`;
+    const instruction =
+      locale === 'en'
+        ? `Please inspect the image with read_file("${doc.filePath}") (focusing on the coordinates/region above), then call workplate_reply_thread(filePath="${doc.filePath}", threadId="${thread.threadId}", reply, model="<your model name>") to post your reply inside the sticky note. If it is an .svg and the user requests edits, you may also call workplate_propose_edit.`
+        : `请使用 read_file("${doc.filePath}") 查看该图片（重点关注上述坐标位置/选区），然后调用 workplate_reply_thread(filePath="${doc.filePath}", threadId="${thread.threadId}", reply, model="<你的模型名称>") 将回复写入便利贴内。如果是 .svg 且用户要求修改代码，也可调用 workplate_propose_edit 定向修改。`;
     return [
       `[WorkPlate Thread]`,
       `filePath: ${doc.filePath}`,
@@ -91,11 +108,24 @@ function buildParallelPrompt(doc: WorkPlateDocumentState, thread: StickyThread, 
       recentHistory ? `recentThreadHistory:\n${recentHistory}` : '',
       `userInstruction: ${userText}`,
       ``,
-      `请使用 read_file("${doc.filePath}") 查看该图片（重点关注上述坐标位置/选区），然后调用 workplate_reply_thread(filePath="${doc.filePath}", threadId="${thread.threadId}", reply, model="<你的模型名称>") 将回复写入便利贴内。如果是 .svg 且用户要求修改代码，也可调用 workplate_propose_edit 定向修改。`,
+      instruction,
     ]
       .filter(Boolean)
       .join('\n');
   }
+
+  const instructions =
+    locale === 'en'
+      ? [
+          `Please handle this sticky-note instruction using the workplate skill:`,
+          `- If the user requests a document edit, call workplate_propose_edit(filePath, threadId="${thread.threadId}", targetQuote, newText, summary) for a targeted change, then call workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<your model name>") with a brief summary.`,
+          `- If the user only asks a question, call workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<your model name>") directly.`,
+        ]
+      : [
+          `请使用 workplate 技能处理此便利贴指令：`,
+          `- 若用户要求修改文档，请调用 workplate_propose_edit(filePath, threadId="${thread.threadId}", targetQuote, newText, summary) 定向修改，再调用 workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<你的模型名称>") 简短回复。`,
+          `- 若用户仅提问，请直接调用 workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<你的模型名称>") 回复到便利贴内。`,
+        ];
 
   return [
     `[WorkPlate Thread]`,
@@ -112,15 +142,17 @@ function buildParallelPrompt(doc: WorkPlateDocumentState, thread: StickyThread, 
     recentHistory ? `recentThreadHistory:\n${recentHistory}` : '',
     `userInstruction: ${userText}`,
     ``,
-    `请使用 workplate 技能处理此便利贴指令：`,
-    `- 若用户要求修改文档，请调用 workplate_propose_edit(filePath, threadId="${thread.threadId}", targetQuote, newText, summary) 定向修改，再调用 workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<你的模型名称>") 简短回复。`,
-    `- 若用户仅提问，请直接调用 workplate_reply_thread(filePath, threadId="${thread.threadId}", reply, model="<你的模型名称>") 回复到便利贴内。`,
+    ...instructions,
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function buildGlobalPrompt(doc: WorkPlateDocumentState, userText: string): string {
+function buildGlobalPrompt(
+  doc: WorkPlateDocumentState,
+  userText: string,
+  locale: Locale
+): string {
   const recent = (doc.globalMessages ?? [])
     .slice(-6)
     .map((m) => `${m.role === 'user' ? 'User' : 'AI'}: ${m.content}`)
@@ -128,8 +160,25 @@ function buildGlobalPrompt(doc: WorkPlateDocumentState, userText: string): strin
 
   const readHint =
     doc.format === 'image'
-      ? `- 请先调用 read_file("${doc.filePath}") 查看完整图片内容，再结合图片整体进行回答。`
-      : `- 如需读取完整内容，请调用 workplate_get_document(filePath="${doc.filePath}")。`;
+      ? locale === 'en'
+        ? `- First call read_file("${doc.filePath}") to inspect the full image before answering.`
+        : `- 请先调用 read_file("${doc.filePath}") 查看完整图片内容，再结合图片整体进行回答。`
+      : locale === 'en'
+        ? `- Call workplate_get_document(filePath="${doc.filePath}") if you need the full document content.`
+        : `- 如需读取完整内容，请调用 workplate_get_document(filePath="${doc.filePath}")。`;
+
+  const footer =
+    locale === 'en'
+      ? [
+          `Please answer the user's question from a whole-document perspective using the workplate skill:`,
+          readHint,
+          `- Call workplate_reply_global(filePath="${doc.filePath}", reply, model="<your model name>") to post your reply in the global AI chat panel.`,
+        ]
+      : [
+          `请使用 workplate 技能从整体视角回答用户问题：`,
+          readHint,
+          `- 请调用 workplate_reply_global(filePath="${doc.filePath}", reply, model="<你的模型名称>") 将回复写入右侧工作台底部的整体 AI 对话框。`,
+        ];
 
   return [
     `[WorkPlate Global]`,
@@ -139,9 +188,7 @@ function buildGlobalPrompt(doc: WorkPlateDocumentState, userText: string): strin
     recent ? `recentGlobalHistory:\n${recent}` : '',
     `userInstruction: ${userText}`,
     ``,
-    `请使用 workplate 技能从整体视角回答用户问题：`,
-    readHint,
-    `- 请调用 workplate_reply_global(filePath="${doc.filePath}", reply, model="<你的模型名称>") 将回复写入右侧工作台底部的整体 AI 对话框。`,
+    ...footer,
   ]
     .filter(Boolean)
     .join('\n');
@@ -152,6 +199,20 @@ export const App: React.FC = () => {
   const saveTimerRef = useRef<number | null>(null);
   const inFlightPollRef = useRef(false);
 
+  const [locale, setLocaleState] = useState<Locale>(() => detectInitialLocale());
+  const setLocale = useCallback((next: Locale) => {
+    setLocaleState(next);
+    persistLocale(next);
+  }, []);
+  const toggleLocale = useCallback(() => {
+    setLocaleState((prev) => {
+      const next: Locale = prev === 'zh' ? 'en' : 'zh';
+      persistLocale(next);
+      return next;
+    });
+  }, []);
+  const t = MESSAGES[locale];
+
   const [connected, setConnected] = useState(false);
   const [hostCanSendMessage, setHostCanSendMessage] = useState(false);
   const [serverCanDispatch, setServerCanDispatch] = useState(false);
@@ -159,14 +220,14 @@ export const App: React.FC = () => {
   const canSendMessage = hostCanSendMessage || serverCanDispatch;
 
   const activeModelLabel = hostCanSendMessage
-    ? '当前对话模型'
+    ? t.modelCurrent
     : serverCanDispatch
       ? dispatchModel === 'pro'
         ? 'Pro'
         : dispatchModel === 'flash_lite'
           ? 'Flash Lite'
           : 'Flash'
-      : '未连接模型';
+      : t.modelDisconnected;
   const [viewMode, setViewMode] = useState<'document' | 'library'>('library');
   const [doc, setDoc] = useState<WorkPlateDocumentState | null>(null);
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
@@ -521,7 +582,7 @@ export const App: React.FC = () => {
       const latestDoc = (res.state as WorkPlateDocumentState) ?? doc;
       setDoc(latestDoc);
 
-      const prompt = buildGlobalPrompt(latestDoc, text);
+      const prompt = buildGlobalPrompt(latestDoc, text, locale);
       if (hostCanSendMessage) {
         try {
           await (appRef.current.sendMessage as (
@@ -541,7 +602,7 @@ export const App: React.FC = () => {
         await callTool('workplate_app_dispatch_prompt', {
           filePath: latestDoc.filePath,
           threadId: 'global',
-          title: `WorkPlate 整体问答: ${latestDoc.fileName}`,
+          title: t.globalConvTitle(latestDoc.fileName),
           prompt,
           model: dispatchModel,
         });
@@ -580,7 +641,7 @@ export const App: React.FC = () => {
     setDoc(latestDoc);
 
     // 2. Dispatch parallel background conversation inside Antigravity
-    const prompt = buildParallelPrompt(latestDoc, thread, text);
+    const prompt = buildParallelPrompt(latestDoc, thread, text, locale);
     if (hostCanSendMessage) {
       try {
         const sendRes = await (appRef.current.sendMessage as (
@@ -693,6 +754,7 @@ export const App: React.FC = () => {
   });
 
   return (
+    <LocaleContext.Provider value={{ locale, setLocale, toggleLocale, t }}>
     <div
       className="wp-shell"
       onClick={() => {
@@ -707,7 +769,7 @@ export const App: React.FC = () => {
             <button
               className="wp-gdocs-logo"
               onClick={() => void loadLibrary()}
-              title="返回 WorkPlate 文档库"
+              title={t.backToLibraryTitle}
             >
               <FileText size={18} />
             </button>
@@ -716,9 +778,9 @@ export const App: React.FC = () => {
               <div className="wp-gdocs-title-line">
                 <span
                   className="wp-gdocs-title"
-                  title={doc ? doc.filePath : 'WorkPlate 文档库'}
+                  title={doc ? doc.filePath : t.libraryTitle}
                 >
-                  {viewMode === 'document' && doc ? doc.fileName : 'WorkPlate 文档库'}
+                  {viewMode === 'document' && doc ? doc.fileName : t.libraryTitle}
                 </span>
                 {viewMode === 'document' && doc && (
                   <>
@@ -733,15 +795,15 @@ export const App: React.FC = () => {
                         fontSize: 11.5,
                         color: 'var(--md-on-surface-muted)',
                       }}
-                      title="文档实时自动保存状态"
+                      title={t.autoSaveTitle}
                     >
                       <Cloud size={14} />
                       <span>
                         {saveStatus === 'saving'
-                          ? '正在保存…'
+                          ? t.saving
                           : saveStatus === 'error'
-                            ? '保存失败'
-                            : `已保存 · rev ${doc.revision}`}
+                            ? t.saveError
+                            : t.savedRev(doc.revision)}
                       </span>
                     </span>
                   </>
@@ -751,7 +813,7 @@ export const App: React.FC = () => {
               {viewMode === 'document' && doc && (
                 <div className="wp-gdocs-menus">
                   <button className="wp-gdocs-menu-btn" onClick={() => void loadLibrary()}>
-                    文件
+                    {t.menuFile}
                   </button>
                   <button
                     className="wp-gdocs-menu-btn"
@@ -763,25 +825,25 @@ export const App: React.FC = () => {
                       )
                     }
                   >
-                    插入便利贴
+                    {t.menuInsertNote}
                   </button>
                   <button
                     className="wp-gdocs-menu-btn"
                     onClick={() => setMinimapPinned((v) => !v)}
                   >
-                    缩略图
+                    {t.menuMinimap}
                   </button>
                   <button
                     className="wp-gdocs-menu-btn"
                     onClick={() => setDrawMode((v) => !v)}
                   >
-                    画图标记
+                    {t.menuDraw}
                   </button>
                   <button
                     className="wp-gdocs-menu-btn"
                     onClick={() => setArchiveOpen(true)}
                   >
-                    归档 ({archivedThreads.length})
+                    {t.menuArchive(archivedThreads.length)}
                   </button>
                 </div>
               )}
@@ -792,16 +854,16 @@ export const App: React.FC = () => {
             {hostCanSendMessage ? (
               <span
                 className="wp-badge"
-                title="便利贴并行会话与整体问答自动跟随你在 Antigravity 对话框中当前选择的模型"
+                title={t.modelFollowTooltip}
               >
                 <Sparkles size={11} />
-                <span>当前对话模型</span>
+                <span>{t.modelCurrent}</span>
               </span>
             ) : serverCanDispatch ? (
               <label
                 className="wp-badge"
                 style={{ gap: 4, padding: '2px 8px' }}
-                title="选择全局视图下使用的后台模型档位"
+                title={t.modelTierTooltip}
               >
                 <Sparkles size={11} />
                 <select
@@ -828,11 +890,21 @@ export const App: React.FC = () => {
 
             <button
               className="wp-btn wp-btn-ghost"
+              style={{ padding: '4px 8px', gap: 4, fontSize: 11.5, fontWeight: 600 }}
+              onClick={toggleLocale}
+              title={t.switchLangTooltip}
+            >
+              <Languages size={14} />
+              <span>{t.langSwitchLabel}</span>
+            </button>
+
+            <button
+              className="wp-btn wp-btn-ghost"
               onClick={() => {
                 userOverrodeThemeRef.current = true;
                 applyTheme(themeMode === 'dark' ? 'light' : 'dark');
               }}
-              title={themeMode === 'dark' ? '切换为白天浅色界面' : '切换为黑夜深色界面'}
+              title={themeMode === 'dark' ? t.switchToLight : t.switchToDark}
             >
               {themeMode === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
             </button>
@@ -841,7 +913,7 @@ export const App: React.FC = () => {
               <button
                 className="wp-btn wp-btn-ghost"
                 onClick={() => setArchiveOpen(true)}
-                title={`查看归档便利贴 (${archivedThreads.length})`}
+                title={t.viewArchiveTooltip(archivedThreads.length)}
               >
                 <Archive size={15} />
               </button>
@@ -851,20 +923,20 @@ export const App: React.FC = () => {
               <button
                 className="wp-btn"
                 onClick={() => void handleOpenInNativeFileView()}
-                title="在 Antigravity 原生文件视图标签页中打开当前文件"
+                title={t.nativeViewTooltip}
               >
                 <ExternalLink size={13} />
-                <span>原生视图</span>
+                <span>{t.nativeView}</span>
               </button>
             )}
 
             <button
               className="wp-btn wp-btn-primary"
               onClick={() => void loadLibrary()}
-              title="打开或切换工作区文件"
+              title={t.switchFileTooltip}
             >
               <FolderOpen size={13} />
-              <span>切换文件</span>
+              <span>{t.switchFile}</span>
             </button>
           </div>
         </div>
@@ -875,7 +947,7 @@ export const App: React.FC = () => {
             <div className="wp-pill-search">
               <Search size={12} style={{ color: 'var(--md-on-surface-muted)', flexShrink: 0 }} />
               <input
-                placeholder="搜索便利贴标题关键词…"
+                placeholder={t.searchNotesPlaceholder}
                 value={noteSearch}
                 onChange={(e) => setNoteSearch(e.target.value)}
               />
@@ -884,7 +956,7 @@ export const App: React.FC = () => {
                   className="wp-btn wp-btn-ghost"
                   style={{ width: 18, height: 18, padding: 0 }}
                   onClick={() => setNoteSearch('')}
-                  title="清空搜索"
+                  title={t.clearSearch}
                 >
                   <X size={11} />
                 </button>
@@ -897,29 +969,29 @@ export const App: React.FC = () => {
               className={`wp-btn ${drawMode ? 'wp-btn-primary' : ''}`}
               style={{ padding: '4px 10px' }}
               onClick={() => setDrawMode((v) => !v)}
-              title="开启/关闭主视图画笔标记模式"
+              title={t.drawToggleTooltip}
             >
               <PenTool size={12} />
-              <span>{drawMode ? '退出画笔' : '画笔标记'}</span>
+              <span>{drawMode ? t.drawExit : t.drawEnter}</span>
             </button>
 
             <button
               className={`wp-btn ${minimapPinned ? 'wp-btn-primary' : ''}`}
               style={{ padding: '4px 10px' }}
               onClick={() => setMinimapPinned((v) => !v)}
-              title="固定显示文档缩略图（平时鼠标悬浮左侧行号即可自动呼出）"
+              title={t.minimapPinTooltip}
             >
               <MapIcon size={12} />
-              <span>缩略图</span>
+              <span>{t.minimap}</span>
             </button>
 
             <button
               className={`wp-btn ${focusMode ? 'wp-btn-primary' : ''}`}
               style={{ padding: '4px 10px' }}
               onClick={() => setFocusMode((v) => !v)}
-              title="聚焦模式：仅展开当前选中的便利贴，其余自动收起"
+              title={t.focusModeTooltip}
             >
-              <span>{focusMode ? '聚焦中' : '聚焦模式'}</span>
+              <span>{focusMode ? t.focusModeOn : t.focusModeOff}</span>
             </button>
 
             {closedRailThreads.length > 0 && (
@@ -929,14 +1001,14 @@ export const App: React.FC = () => {
                   className="wp-btn"
                   style={{ padding: '4px 10px' }}
                   onClick={() => {
-                    for (const t of closedRailThreads) {
-                      void handleUpdateThread(t.threadId, { hiddenInRail: false });
+                    for (const th of closedRailThreads) {
+                      void handleUpdateThread(th.threadId, { hiddenInRail: false });
                     }
                   }}
-                  title="将已从右侧工作台关闭的便利贴全部重新显示在右侧"
+                  title={t.showClosedTooltip}
                 >
                   <Eye size={12} />
-                  <span>显示已关闭 ({closedRailThreads.length})</span>
+                  <span>{t.showClosed(closedRailThreads.length)}</span>
                 </button>
               </>
             )}
@@ -951,10 +1023,10 @@ export const App: React.FC = () => {
           {doc.format === 'doc_readonly' && (
             <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
               <button className="wp-btn" onClick={() => void handleConvertLegacyDoc('.docx')}>
-                另存为 .docx
+                {t.saveAsDocx}
               </button>
               <button className="wp-btn" onClick={() => void handleConvertLegacyDoc('.md')}>
-                另存为 .md
+                {t.saveAsMd}
               </button>
             </div>
           )}
@@ -964,11 +1036,11 @@ export const App: React.FC = () => {
       {/* Main Content */}
       {viewMode === 'library' || !doc ? (
         <div className="wp-library">
-          <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>打开本地文件到 WorkPlate</h3>
+          <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>{t.openLocalTitle}</h3>
           <div className="wp-open-path-row">
             <input
               className="wp-input"
-              placeholder="输入绝对路径（支持 .md / .docx / .doc / 代码文件），例如 /path/to/your/document.md"
+              placeholder={t.openPathPlaceholder}
               value={openPathInput}
               onChange={(e) => setOpenPathInput(e.target.value)}
               onKeyDown={(e) => {
@@ -982,16 +1054,16 @@ export const App: React.FC = () => {
               disabled={!openPathInput.trim()}
               onClick={() => void loadDocument(openPathInput.trim())}
             >
-              打开文件
+              {t.openFile}
             </button>
           </div>
 
           <h4 style={{ margin: '18px 0 10px', fontSize: 13, color: 'var(--wp-text-secondary)' }}>
-            最近协作的文档 ({docs.length})
+            {t.recentDocs(docs.length)}
           </h4>
           {docs.length === 0 ? (
             <div className="wp-empty-rail">
-              还没有记录的文档。你可以直接从下方工作区文件列表点选，或在上方输入文件路径。
+              {t.noRecentDocs}
             </div>
           ) : (
             docs.map((item) => (
@@ -1018,9 +1090,9 @@ export const App: React.FC = () => {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                  <span className="wp-badge">{item.activeThreadCount} 便利贴</span>
+                  <span className="wp-badge">{t.activeNotesBadge(item.activeThreadCount)}</span>
                   {item.archivedThreadCount > 0 && (
-                    <span className="wp-badge">{item.archivedThreadCount} 归档</span>
+                    <span className="wp-badge">{t.archivedNotesBadge(item.archivedThreadCount)}</span>
                   )}
                 </div>
               </div>
@@ -1039,7 +1111,7 @@ export const App: React.FC = () => {
               }}
             >
               <h4 style={{ margin: 0, fontSize: 13, color: 'var(--wp-text-secondary)' }}>
-                工作区文件快速选择 ({workspaceFiles.length})
+                {t.workspaceFilesTitle(workspaceFiles.length)}
               </h4>
               {workspaceDir && (
                 <span
@@ -1071,7 +1143,7 @@ export const App: React.FC = () => {
                 <input
                   className="wp-input"
                   style={{ paddingLeft: 28, width: '100%' }}
-                  placeholder="搜索工作区文件名（.md / .docx / 代码）…"
+                  placeholder={t.workspaceSearchPlaceholder}
                   value={fileFilter}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -1084,11 +1156,11 @@ export const App: React.FC = () => {
                 className="wp-btn"
                 onClick={() => void browseWorkspace(workspaceDir || undefined, fileFilter)}
               >
-                刷新列表
+                {t.refreshList}
               </button>
             </div>
             {workspaceFiles.length === 0 ? (
-              <div className="wp-empty-rail">当前目录下未找到匹配的可编辑文件。</div>
+              <div className="wp-empty-rail">{t.noWorkspaceFiles}</div>
             ) : (
               workspaceFiles.map((f) => (
                 <div
@@ -1129,33 +1201,33 @@ export const App: React.FC = () => {
                     className={`wp-btn ${drawTool === 'pen' ? 'wp-btn-primary' : ''}`}
                     style={{ padding: '3px 8px' }}
                     onClick={() => setDrawTool('pen')}
-                    title="自由画笔"
+                    title={t.toolPenTitle}
                   >
-                    <PenTool size={12} /> 画笔
+                    <PenTool size={12} /> {t.toolPen}
                   </button>
                   <button
                     className={`wp-btn ${drawTool === 'highlighter' ? 'wp-btn-primary' : ''}`}
                     style={{ padding: '3px 8px' }}
                     onClick={() => setDrawTool('highlighter')}
-                    title="半透明荧光笔"
+                    title={t.toolHighlighterTitle}
                   >
-                    <Highlighter size={12} /> 荧光笔
+                    <Highlighter size={12} /> {t.toolHighlighter}
                   </button>
                   <button
                     className={`wp-btn ${drawTool === 'rect' ? 'wp-btn-primary' : ''}`}
                     style={{ padding: '3px 8px' }}
                     onClick={() => setDrawTool('rect')}
-                    title="矩形框选标记"
+                    title={t.toolRectTitle}
                   >
-                    <Square size={12} /> 框选
+                    <Square size={12} /> {t.toolRect}
                   </button>
                   <button
                     className={`wp-btn ${drawTool === 'arrow' ? 'wp-btn-primary' : ''}`}
                     style={{ padding: '3px 8px' }}
                     onClick={() => setDrawTool('arrow')}
-                    title="箭头指向标记"
+                    title={t.toolArrowTitle}
                   >
-                    <ArrowUpRight size={12} /> 箭头
+                    <ArrowUpRight size={12} /> {t.toolArrow}
                   </button>
                 </div>
 
@@ -1171,7 +1243,7 @@ export const App: React.FC = () => {
                         outline: c === drawColor ? '2px solid var(--wp-text)' : 'none',
                         outlineOffset: 1,
                       }}
-                      title={PALETTE[c].label}
+                      title={t.palette[c]}
                       onClick={() => setDrawColor(c)}
                     />
                   ))}
@@ -1182,10 +1254,10 @@ export const App: React.FC = () => {
                     className={`wp-btn ${linkDrawToFocused && focusedThreadId ? 'wp-btn-primary' : ''}`}
                     style={{ padding: '3px 8px' }}
                     onClick={() => setLinkDrawToFocused((v) => !v)}
-                    title="开启后，画出的标记会关联到当前选中的便利贴；点击该画图标记可直接跳转到右侧便利贴"
+                    title={t.linkDrawTooltip}
                   >
                     <Link2 size={12} />
-                    <span>{linkDrawToFocused && focusedThreadId ? '已关联当前贴' : '独立标记'}</span>
+                    <span>{linkDrawToFocused && focusedThreadId ? t.linkDrawLinked : t.linkDrawStandalone}</span>
                   </button>
                   <button
                     className="wp-btn"
@@ -1195,7 +1267,7 @@ export const App: React.FC = () => {
                       const list = doc.drawings ?? [];
                       if (list.length > 0) void handleSaveDrawings(list.slice(0, -1));
                     }}
-                    title="撤销上一笔"
+                    title={t.undoStroke}
                   >
                     <Undo2 size={12} />
                   </button>
@@ -1204,7 +1276,7 @@ export const App: React.FC = () => {
                     style={{ padding: '3px 7px' }}
                     disabled={!(doc.drawings && doc.drawings.length > 0)}
                     onClick={() => void handleSaveDrawings([])}
-                    title="清空全部画图标记"
+                    title={t.clearStrokes}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -1215,15 +1287,18 @@ export const App: React.FC = () => {
             {selection && !drawMode && (
               <div className="wp-selection-bar">
                 <span className="wp-selection-preview">
-                  已划选 {selection.text.length} 字符：“{selection.text.slice(0, 60)}
-                  {selection.text.length > 60 ? '…' : ''}”
+                  {t.selectedChars(
+                    selection.text.length,
+                    selection.text.slice(0, 60),
+                    selection.text.length > 60
+                  )}
                 </span>
                 <button
                   className="wp-btn wp-btn-primary"
                   onClick={() => void handleCreateStickyNote()}
                 >
                   <Plus size={13} />
-                  <span>贴彩色便利贴</span>
+                  <span>{t.addStickyNote}</span>
                 </button>
               </div>
             )}
@@ -1255,6 +1330,7 @@ export const App: React.FC = () => {
                     format={doc.format}
                     language={doc.language}
                     readOnly={doc.format === 'doc_readonly'}
+                    locale={locale}
                     threads={doc.threads}
                     focusedThreadId={focusedThreadId}
                     hoveredThreadId={hoveredThreadId}
@@ -1309,15 +1385,18 @@ export const App: React.FC = () => {
               e.preventDefault();
               setResizingRail(true);
             }}
-            title="拖拽调整右侧便利贴栏宽度"
+            title={t.resizeRailTitle}
           />
 
           {/* Right Sticky Notes Rail */}
           <aside className="wp-rail" style={{ width: railWidth }}>
             <div className="wp-rail-header">
               <span>
-                工作台便利贴 ({visibleRailThreads.length}
-                {closedRailThreads.length > 0 ? ` / 共 ${activeThreads.length}` : ''})
+                {t.railHeader(
+                  visibleRailThreads.length,
+                  activeThreads.length,
+                  closedRailThreads.length > 0
+                )}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 {visibleRailThreads.length >= 2 && (
@@ -1326,16 +1405,18 @@ export const App: React.FC = () => {
                     style={{ padding: '2px 8px', fontSize: 11 }}
                     onClick={() => {
                       setFocusMode(false);
-                      const allMin = visibleRailThreads.every((t) => t.status === 'minimized');
-                      for (const t of visibleRailThreads) {
-                        void handleUpdateThread(t.threadId, {
+                      const allMin = visibleRailThreads.every((th) => th.status === 'minimized');
+                      for (const th of visibleRailThreads) {
+                        void handleUpdateThread(th.threadId, {
                           status: allMin ? 'active' : 'minimized',
                         });
                       }
                     }}
-                    title="一键全部折叠或全部展开"
+                    title={t.toggleCollapseAllTooltip}
                   >
-                    {visibleRailThreads.every((t) => t.status === 'minimized') ? '全展' : '全折'}
+                    {visibleRailThreads.every((th) => th.status === 'minimized')
+                      ? t.expandAll
+                      : t.collapseAll}
                   </button>
                 )}
               </div>
@@ -1343,27 +1424,27 @@ export const App: React.FC = () => {
 
             {visibleRailThreads.length >= 3 && (
               <div className="wp-rail-chips">
-                {visibleRailThreads.map((t) => {
-                  const p = PALETTE[t.color];
-                  const active = focusedThreadId === t.threadId;
+                {visibleRailThreads.map((th) => {
+                  const p = PALETTE[th.color];
+                  const active = focusedThreadId === th.threadId;
                   const label =
-                    t.title?.trim() ||
-                    (t.anchor.exactQuote.trim()
-                      ? t.anchor.exactQuote.trim().slice(0, 10)
-                      : `L${t.anchor.startLine}`);
+                    th.title?.trim() ||
+                    (th.anchor.exactQuote.trim()
+                      ? th.anchor.exactQuote.trim().slice(0, 10)
+                      : `L${th.anchor.startLine}`);
                   return (
                     <button
-                      key={t.threadId}
+                      key={th.threadId}
                       className="wp-rail-chip"
                       style={{
                         borderColor: active ? p.accent : undefined,
                         background: active ? p.anchorBg : undefined,
                       }}
                       onClick={() => {
-                        setScrollToOffset(t.anchor.startOffset);
-                        void handleJumpToThreadChat(t.threadId);
+                        setScrollToOffset(th.anchor.startOffset);
+                        void handleJumpToThreadChat(th.threadId);
                       }}
-                      title={`跳转到便利贴：${label} (L${t.anchor.startLine})`}
+                      title={t.jumpToNoteTooltip(label, th.anchor.startLine)}
                     >
                       <span
                         className="wp-color-dot"
@@ -1380,17 +1461,17 @@ export const App: React.FC = () => {
               {visibleRailThreads.length === 0 ? (
                 <div className="wp-empty-rail">
                   {noteSearchTerm ? (
-                    <>未找到标题包含「{noteSearch}」的便利贴。</>
+                    <>{t.noMatchingNotes(noteSearch)}</>
                   ) : closedRailThreads.length > 0 ? (
                     <>
-                      当前有 <b>{closedRailThreads.length}</b> 张便利贴已从工作台关闭。
+                      {t.hiddenNotesLine1Pre}<b>{closedRailThreads.length}</b>{t.hiddenNotesLine1Post}
                       <br />
-                      点击左侧文档中的彩色小标题标记即可重新打开！
+                      {t.hiddenNotesLine2}
                     </>
                   ) : (
                     <>
-                      <div style={{ fontWeight: 600, marginBottom: 4 }}>暂无便利贴</div>
-                      在左侧文档中划选文字，或直接<b>右键任意空白处</b>新建彩色便利贴；也可直接在最下方对整篇文档提问。
+                      <div style={{ fontWeight: 600, marginBottom: 4 }}>{t.noNotesTitle}</div>
+                      {t.noNotesHintPre}<b>{t.noNotesHintBold}</b>{t.noNotesHintPost}
                     </>
                   )}
                 </div>
@@ -1462,7 +1543,7 @@ export const App: React.FC = () => {
               >
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <Sparkles size={13} color="var(--md-primary)" />
-                  <span>整体文档 AI 对话</span>
+                  <span>{t.globalChatTitle}</span>
                   {(doc.globalMessages?.length ?? 0) > 0 && (
                     <span className="wp-badge" style={{ padding: '1px 6px', fontSize: 10 }}>
                       {doc.globalMessages?.length}
@@ -1470,7 +1551,7 @@ export const App: React.FC = () => {
                   )}
                   {doc.globalThinking && (
                     <span className="wp-badge" style={{ padding: '1px 6px', fontSize: 10 }}>
-                      <Loader2 size={10} className="wp-spin" /> 思考中
+                      <Loader2 size={10} className="wp-spin" /> {t.thinking}
                     </span>
                   )}
                 </span>
@@ -1481,7 +1562,7 @@ export const App: React.FC = () => {
                 <div className="wp-global-chat-messages">
                   {(doc.globalMessages ?? []).length === 0 ? (
                     <div style={{ fontSize: 11.5, color: 'var(--md-on-surface-muted)', padding: '4px 0' }}>
-                      默认结合整篇文档内容进行总结、评审或全局问答。
+                      {t.globalChatEmpty}
                     </div>
                   ) : (
                     (doc.globalMessages ?? []).map((m) => (
@@ -1516,7 +1597,7 @@ export const App: React.FC = () => {
                   <textarea
                     className="wp-note-textarea"
                     rows={1}
-                    placeholder={`对整篇文档向 ${activeModelLabel} 提问… (Enter 发送)`}
+                    placeholder={t.globalChatPlaceholder(activeModelLabel)}
                     value={globalDraft}
                     onFocus={() => setGlobalChatOpen(true)}
                     onChange={(e) => setGlobalDraft(e.target.value)}
@@ -1532,14 +1613,14 @@ export const App: React.FC = () => {
                     style={{ width: 34, height: 34, padding: 0, flexShrink: 0 }}
                     disabled={!globalDraft.trim() || globalSending}
                     onClick={() => void handleSendGlobalMessage()}
-                    title="针对整篇文档向 AI 提问"
+                    title={t.globalChatSendTitle}
                   >
                     <Send size={14} />
                   </button>
                 </div>
               ) : (
                 <div style={{ padding: '6px 12px 10px', fontSize: 11.5, color: 'var(--md-on-surface-muted)' }}>
-                  请在对话侧边栏打开 WorkPlate 以启用整体文档 AI 问答。
+                  {t.globalChatUnavailable}
                 </div>
               )}
             </div>
@@ -1562,21 +1643,21 @@ export const App: React.FC = () => {
             <input
               className="wp-input"
               style={{ width: '100%', padding: '5px 10px', fontSize: 12 }}
-              placeholder="可选：输入小标题标记…"
+              placeholder={t.ctxTitlePlaceholder}
               value={ctxTitle}
               onChange={(e) => setCtxTitle(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  const t = ctxTitle.trim() || undefined;
+                  const titleVal = ctxTitle.trim() || undefined;
                   setCtxTitle('');
                   if (imgCtxMenu) {
-                    void handleCreateStickyNote({ from: 0, to: 0 }, t, {
+                    void handleCreateStickyNote({ from: 0, to: 0 }, titleVal, {
                       xPct: imgCtxMenu.xPct,
                       yPct: imgCtxMenu.yPct,
                     });
                   } else if (ctxMenu) {
-                    void handleCreateStickyNote({ from: ctxMenu.from, to: ctxMenu.to }, t);
+                    void handleCreateStickyNote({ from: ctxMenu.from, to: ctxMenu.to }, titleVal);
                   }
                 }
                 if (e.key === 'Escape') {
@@ -1590,25 +1671,25 @@ export const App: React.FC = () => {
           <button
             className="wp-ctx-item"
             onClick={() => {
-              const t = ctxTitle.trim() || undefined;
+              const titleVal = ctxTitle.trim() || undefined;
               setCtxTitle('');
               if (imgCtxMenu) {
-                void handleCreateStickyNote({ from: 0, to: 0 }, t, {
+                void handleCreateStickyNote({ from: 0, to: 0 }, titleVal, {
                   xPct: imgCtxMenu.xPct,
                   yPct: imgCtxMenu.yPct,
                 });
               } else if (ctxMenu) {
-                void handleCreateStickyNote({ from: ctxMenu.from, to: ctxMenu.to }, t);
+                void handleCreateStickyNote({ from: ctxMenu.from, to: ctxMenu.to }, titleVal);
               }
             }}
           >
             <StickyNote size={14} color="#f9ab00" />
             <span>
               {imgCtxMenu
-                ? '在此图片位置贴便利贴'
+                ? t.ctxPinImage
                 : ctxMenu?.selectedText
-                  ? '为选中内容贴便利贴'
-                  : '在此空白处贴便利贴'}
+                  ? t.ctxPinSelection
+                  : t.ctxPinBlank}
             </span>
           </button>
           <button
@@ -1621,7 +1702,7 @@ export const App: React.FC = () => {
             }}
           >
             <PenTool size={14} />
-            <span>{drawMode ? '退出画笔标记模式' : '开启画笔标记模式'}</span>
+            <span>{drawMode ? t.ctxExitDraw : t.ctxEnterDraw}</span>
           </button>
         </div>
       )}
@@ -1631,7 +1712,7 @@ export const App: React.FC = () => {
         <div className="wp-drawer-backdrop" onClick={() => setArchiveOpen(false)}>
           <div className="wp-drawer" onClick={(e) => e.stopPropagation()}>
             <div className="wp-drawer-head">
-              <span>归档便利贴 ({archivedThreads.length})</span>
+              <span>{t.archiveTitle(archivedThreads.length)}</span>
               <button
                 className="wp-btn wp-btn-ghost"
                 onClick={() => setArchiveOpen(false)}
@@ -1643,49 +1724,49 @@ export const App: React.FC = () => {
               <input
                 className="wp-input"
                 style={{ width: '100%' }}
-                placeholder="搜索归档对话或锚点文本…"
+                placeholder={t.archiveSearchPlaceholder}
                 value={archiveQuery}
                 onChange={(e) => setArchiveQuery(e.target.value)}
               />
             </div>
             <div className="wp-drawer-body">
               {filteredArchived.length === 0 ? (
-                <div className="wp-empty-rail">暂无归档便利贴</div>
+                <div className="wp-empty-rail">{t.archiveEmpty}</div>
               ) : (
-                filteredArchived.map((t) => {
-                  const p = PALETTE[t.color];
+                filteredArchived.map((th) => {
+                  const p = PALETTE[th.color];
                   return (
                     <div
-                      key={t.threadId}
+                      key={th.threadId}
                       className="wp-note-card"
                       style={{ borderTopColor: p.accent }}
                     >
                       <div className="wp-note-head">
                         <div className="wp-note-title">
                           <span className="wp-color-dot" style={{ background: p.accent }} />
-                          <span>L{t.anchor.startLine}</span>
-                          <span className="wp-badge">{t.messages.length} 条消息</span>
+                          <span>L{th.anchor.startLine}</span>
+                          <span className="wp-badge">{t.messagesCount(th.messages.length)}</span>
                         </div>
                         <button
                           className="wp-btn"
                           style={{ padding: '3px 8px', fontSize: 11.5 }}
                           onClick={() => {
-                            void handleUpdateThread(t.threadId, { status: 'active' });
-                            setFocusedThreadId(t.threadId);
-                            setScrollToOffset(t.anchor.startOffset);
+                            void handleUpdateThread(th.threadId, { status: 'active' });
+                            setFocusedThreadId(th.threadId);
+                            setScrollToOffset(th.anchor.startOffset);
                             setArchiveOpen(false);
                           }}
                         >
-                          <RotateCcw size={12} /> 恢复展示
+                          <RotateCcw size={12} /> {t.restoreNote}
                         </button>
                       </div>
                       <div
                         className="wp-note-quote"
                         style={{ background: p.anchorBg, borderLeft: `3px solid ${p.accent}` }}
                       >
-                        “{t.anchor.exactQuote.slice(0, 120)}”
+                        “{th.anchor.exactQuote.slice(0, 120)}”
                       </div>
-                      {t.messages.length > 0 && (
+                      {th.messages.length > 0 && (
                         <div
                           style={{
                             padding: '0 10px 8px',
@@ -1693,7 +1774,7 @@ export const App: React.FC = () => {
                             color: 'var(--wp-text-secondary)',
                           }}
                         >
-                          最后一条：{t.messages[t.messages.length - 1].content.slice(0, 100)}
+                          {t.lastMessage(th.messages[th.messages.length - 1].content.slice(0, 100))}
                         </div>
                       )}
                     </div>
@@ -1705,5 +1786,6 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </LocaleContext.Provider>
   );
 };

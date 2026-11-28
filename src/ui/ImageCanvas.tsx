@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import type { StickyThread } from '../shared/types.js';
 import { PALETTE } from '../shared/palette.js';
+import { useI18n } from './i18n.js';
 
 export interface ImagePinContextMenu {
   clientX: number;
@@ -37,6 +38,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
   onImageContextMenu,
   onScrollChange,
 }) => {
+  const { t } = useI18n();
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -99,14 +101,14 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       <div className="wp-selection-bar">
         <span className="wp-selection-preview">
-          图片画布：<b>左键拖拽框选区域</b> 或 <b>右键任意位置</b> 贴彩色便利贴（支持 SVG / PNG / JPG）
+          {t.imageHintPre}<b>{t.imageHintDrag}</b>{t.imageHintOr}<b>{t.imageHintRightClick}</b>{t.imageHintPost}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <button
             className="wp-btn"
             style={{ padding: '3px 8px' }}
             onClick={() => setZoom((z) => Math.max(0.25, Number((z - 0.25).toFixed(2))))}
-            title="缩小"
+            title={t.zoomOut}
           >
             <ZoomOut size={12} />
           </button>
@@ -115,7 +117,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
             className="wp-btn"
             style={{ padding: '3px 8px' }}
             onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
-            title="放大"
+            title={t.zoomIn}
           >
             <ZoomIn size={12} />
           </button>
@@ -123,7 +125,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
             className="wp-btn"
             style={{ padding: '3px 8px' }}
             onClick={() => setZoom(1)}
-            title="重置缩放"
+            title={t.zoomReset}
           >
             <RotateCcw size={12} />
           </button>
@@ -173,26 +175,26 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
             )}
 
             {/* Color-coded image pins & region boxes */}
-            {activeThreads.map((t, idx) => {
-              const p = PALETTE[t.color];
-              const isFocused = activeHover === t.threadId;
+            {activeThreads.map((th, idx) => {
+              const p = PALETTE[th.color];
+              const isFocused = activeHover === th.threadId;
               const isDim = Boolean(activeHover && !isFocused);
-              const xPct = t.anchor.xPct ?? 12 + ((idx * 13) % 70);
-              const yPct = t.anchor.yPct ?? 12 + ((idx * 17) % 70);
-              const hasBox = Boolean(t.anchor.wPct && t.anchor.hPct);
-              const label = t.title?.trim() || `图注 #${idx + 1}`;
+              const xPct = th.anchor.xPct ?? 12 + ((idx * 13) % 70);
+              const yPct = th.anchor.yPct ?? 12 + ((idx * 17) % 70);
+              const hasBox = Boolean(th.anchor.wPct && th.anchor.hPct);
+              const label = th.title?.trim() || t.imagePinDefault(idx + 1);
 
               return (
-                <React.Fragment key={t.threadId}>
+                <React.Fragment key={th.threadId}>
                   {hasBox && (
                     <div
-                      data-thread-id={t.threadId}
+                      data-thread-id={th.threadId}
                       className="wp-image-region-box"
                       style={{
                         left: `${xPct}%`,
                         top: `${yPct}%`,
-                        width: `${t.anchor.wPct}%`,
-                        height: `${t.anchor.hPct}%`,
+                        width: `${th.anchor.wPct}%`,
+                        height: `${th.anchor.hPct}%`,
                         background: p.anchorBg,
                         borderColor: p.accent,
                         opacity: isDim ? 0.3 : 1,
@@ -200,13 +202,13 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
                       }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        onClickThreadPin(t.threadId);
+                        onClickThreadPin(th.threadId);
                       }}
-                      title={`点击跳转到便利贴：${label}`}
+                      title={t.jumpToPinTooltip(label)}
                     />
                   )}
                   <button
-                    data-thread-id={t.threadId}
+                    data-thread-id={th.threadId}
                     className="wp-image-pin"
                     style={{
                       left: `${xPct}%`,
@@ -219,9 +221,9 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      onClickThreadPin(t.threadId);
+                      onClickThreadPin(th.threadId);
                     }}
-                    title={`点击跳转到右侧便利贴：${label}`}
+                    title={t.jumpToPinTooltip(label)}
                   >
                     <span className="wp-image-pin-dot" />
                     <span>{label}</span>
@@ -231,7 +233,7 @@ export const ImageCanvas: React.FC<ImageCanvasProps> = ({
             })}
           </div>
         ) : (
-          <div className="wp-empty-rail">正在加载图片…</div>
+          <div className="wp-empty-rail">{t.loadingImage}</div>
         )}
       </div>
     </div>

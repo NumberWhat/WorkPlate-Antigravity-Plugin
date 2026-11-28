@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { FileText, StickyNote } from 'lucide-react';
 import type { DocFormat, StickyThread } from '../shared/types.js';
 import { PALETTE } from '../shared/palette.js';
+import { useI18n } from './i18n.js';
 
 interface DocumentMinimapProps {
   visible: boolean;
@@ -28,6 +29,7 @@ export const DocumentMinimap: React.FC<DocumentMinimapProps> = ({
   onJumpToLine,
   onSelectThread,
 }) => {
+  const { t } = useI18n();
   const activeThreads = useMemo(
     () => threads.filter((t) => t.status !== 'archived' && !t.anchor.orphaned),
     [threads]
@@ -90,10 +92,10 @@ export const DocumentMinimap: React.FC<DocumentMinimapProps> = ({
       <div className="wp-minimap-head">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
           <FileText size={12} />
-          {isPaged ? `页面缩略图 (${pages.length} 页)` : `文档缩略图 (${lines.length} 行)`}
+          {isPaged ? t.minimapPagesTitle(pages.length) : t.minimapLinesTitle(lines.length)}
         </span>
         <span className="wp-badge" style={{ padding: '1px 7px', fontSize: 10.5 }}>
-          {activeThreads.length} 便利贴
+          {t.activeNotesBadge(activeThreads.length)}
         </span>
       </div>
 
@@ -113,14 +115,14 @@ export const DocumentMinimap: React.FC<DocumentMinimapProps> = ({
                   onClick={() => onJumpToLine(pg.startOffset)}
                 >
                   <div className="wp-minimap-page-meta">
-                    <span>第 {pg.pageNum} 页</span>
+                    <span>{t.minimapPageLabel(pg.pageNum)}</span>
                     {pg.pageThreads.length > 0 && (
                       <span
                         className="wp-minimap-count"
                         style={{
                           background: PALETTE[pg.pageThreads[0].color].accent,
                         }}
-                        title={`该页有 ${pg.pageThreads.length} 张便利贴`}
+                        title={t.minimapPageNotesTitle(pg.pageThreads.length)}
                       >
                         <StickyNote size={9} /> {pg.pageThreads.length}
                       </span>

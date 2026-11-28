@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { StickyThread, ThreadColorKey } from '../shared/types.js';
 import { PALETTE, PALETTE_ORDER } from '../shared/palette.js';
+import { useI18n } from './i18n.js';
 
 interface StickyNoteCardProps {
   thread: StickyThread;
@@ -53,6 +54,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
   onChangeTitle,
   onResolveEdit,
 }) => {
+  const { t } = useI18n();
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [showColors, setShowColors] = useState(false);
@@ -64,7 +66,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
     thread.title?.trim() ||
     (thread.anchor.exactQuote.trim()
       ? thread.anchor.exactQuote.trim().slice(0, 14)
-      : `批注 L${thread.anchor.startLine}`);
+      : t.noteDefaultTitle(thread.anchor.startLine));
   const pendingEdits = thread.edits.filter(
     (e) => e.status === 'pending' || e.status === 'conflict'
   );
@@ -100,7 +102,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
         onClick={onRestoreMinimized}
         onMouseEnter={() => onHover(true)}
         onMouseLeave={() => onHover(false)}
-        title="点击展开便利贴"
+        title={t.clickToExpand}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
           <span className="wp-color-dot" style={{ background: palette.accent }} />
@@ -124,7 +126,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
               className="wp-badge"
               style={{ background: palette.badgeBg, color: palette.badgeText }}
             >
-              {pendingEdits.length} 修改
+              {t.pendingEditsBadge(pendingEdits.length)}
             </span>
           )}
           <Maximize2 size={13} />
@@ -155,7 +157,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           <span
             className="wp-color-dot"
             style={{ background: palette.accent }}
-            title="点击切换便利贴颜色"
+            title={t.changeColorTitle}
             onClick={(e) => {
               e.stopPropagation();
               setShowColors((v) => !v);
@@ -183,7 +185,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
                 textOverflow: 'ellipsis',
                 maxWidth: 118,
               }}
-              title="点击编辑小标题标记（会同步显示在文档内）"
+              title={t.editTitleTooltip}
               onClick={(e) => {
                 e.stopPropagation();
                 setTitleDraft(thread.title ?? displayTitle);
@@ -198,7 +200,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           </span>
           <span
             className="wp-badge"
-            title={`当前便利贴对话模型：${thread.model || activeModelLabel}`}
+            title={t.threadModelTooltip(thread.model || activeModelLabel)}
             style={{ fontWeight: 500 }}
           >
             <Sparkles size={10} />
@@ -210,7 +212,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
               style={{ background: palette.badgeBg, color: palette.badgeText }}
             >
               <Loader2 size={11} className="wp-spin" />
-              思考中
+              {t.thinking}
             </span>
           )}
           {thread.status === 'modified' && (
@@ -218,7 +220,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
               className="wp-badge"
               style={{ background: palette.badgeBg, color: palette.badgeText }}
             >
-              已修改
+              {t.statusModified}
             </span>
           )}
         </div>
@@ -226,7 +228,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
         <div className="wp-note-actions">
           <button
             className="wp-btn wp-btn-ghost"
-            title="折叠便利贴（保留正文高亮）"
+            title={t.minimizeTooltip}
             onClick={(e) => {
               e.stopPropagation();
               onMinimize();
@@ -236,7 +238,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           </button>
           <button
             className="wp-btn wp-btn-ghost"
-            title="归档便利贴（隐藏正文高亮，可从归档恢复）"
+            title={t.archiveTooltip}
             onClick={(e) => {
               e.stopPropagation();
               onArchive();
@@ -246,7 +248,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           </button>
           <button
             className="wp-btn wp-btn-ghost"
-            title="从右侧工作台关闭（不归档，点击文档内标记可重新打开）"
+            title={t.closeFromRailTooltip}
             onClick={(e) => {
               e.stopPropagation();
               onCloseFromRail();
@@ -277,7 +279,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
                 outline: c === thread.color ? '2px solid var(--wp-text)' : 'none',
                 outlineOffset: 1,
               }}
-              title={PALETTE[c].label}
+              title={t.palette[c]}
               onClick={(e) => {
                 e.stopPropagation();
                 onChangeColor(c);
@@ -298,11 +300,11 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           e.stopPropagation();
           onJumpToAnchor();
         }}
-        title="点击跳转到正文锚点"
+        title={t.jumpToAnchorTooltip}
       >
         {thread.anchor.orphaned && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginBottom: 2, fontWeight: 600 }}>
-            <AlertTriangle size={11} /> 原文锚点已变更
+            <AlertTriangle size={11} /> {t.anchorOrphaned}
           </div>
         )}
         {thread.anchor.exactQuote.trim() ? (
@@ -312,7 +314,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           </>
         ) : (
           <span style={{ fontStyle: 'italic' }}>
-            空白处批注（第 {thread.anchor.startLine} 行）
+            {t.blankSpaceNote(thread.anchor.startLine)}
           </span>
         )}
       </div>
@@ -320,7 +322,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
       <div className="wp-note-messages">
         {thread.messages.length === 0 && (
           <div style={{ color: 'var(--wp-text-tertiary)', fontSize: 11.5, padding: '2px 0' }}>
-            在下方输入问题或修改要求，AI 将并行回复并在正文中用同色标记修改。
+            {t.noteEmptyHint}
           </div>
         )}
         {thread.messages.map((m) => (
@@ -358,7 +360,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
           }}
         >
           <div style={{ fontWeight: 600, color: palette.badgeText }}>
-            {edit.status === 'conflict' ? '⚠ 修改冲突（正文已变化）' : '✦ AI 已提交同色修改'}
+            {edit.status === 'conflict' ? t.editConflict : t.editProposed}
           </div>
           {edit.summary && <div style={{ marginTop: 2 }}>{edit.summary}</div>}
           <div className="wp-edit-box-actions">
@@ -372,7 +374,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
                     onResolveEdit(edit.editId, 'accept');
                   }}
                 >
-                  <Check size={12} /> 接受
+                  <Check size={12} /> {t.acceptEdit}
                 </button>
                 <button
                   className="wp-btn"
@@ -382,7 +384,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
                     onResolveEdit(edit.editId, 'revert');
                   }}
                 >
-                  <RotateCcw size={12} /> 回滚
+                  <RotateCcw size={12} /> {t.revertEdit}
                 </button>
               </>
             )}
@@ -396,7 +398,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
             ref={inputRef}
             className="wp-note-textarea"
             rows={1}
-            placeholder={`向 ${thread.model || activeModelLabel} 提问或要求修改… (Enter 发送)`}
+            placeholder={t.noteInputPlaceholder(thread.model || activeModelLabel)}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -411,7 +413,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
             style={{ width: 34, height: 34, padding: 0, flexShrink: 0 }}
             disabled={!draft.trim() || sending}
             onClick={() => void handleSend()}
-            title="发送给 AI 并行处理"
+            title={t.sendToAiTooltip}
           >
             <Send size={14} />
           </button>
@@ -426,7 +428,7 @@ export const StickyNoteCard: React.FC<StickyNoteCardProps> = ({
             background: 'var(--wp-bg-secondary)',
           }}
         >
-          当前为全局文档库视图，请在对话侧边栏的 WorkPlate 中打开以触发 AI 实时并行对话。
+          {t.globalViewReadonlyHint}
         </div>
       )}
     </div>
