@@ -1,0 +1,12 @@
+{
+  "name": "workplate",
+  "displayName": "WorkPlate",
+  "version": "0.1.0",
+  "description": "Document-first collaborative workspace for Antigravity: edit .md, .docx, and code files live with parallel color-coded AI sticky notes, inline diffs, and archivable threads.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Draft a product spec in spec.md and open it in WorkPlate so I can annotate it with sticky notes",
+    "Open my current README.md in WorkPlate for parallel review and editing",
+    "Review this code file in WorkPlate so I can ask questions on multiple functions in parallel"
+  ]
+}
